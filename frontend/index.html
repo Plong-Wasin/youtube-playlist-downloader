@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YouTube Playlist Downloader</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🎵 YouTube Playlist Downloader</h1>
+            <p>Download any YouTube playlist as MP3 files in a ZIP archive</p>
+        </header>
+
+        <main>
+            <div class="input-section">
+                <label for="playlist-url">Playlist URL</label>
+                <input 
+                    type="text" 
+                    id="playlist-url" 
+                    placeholder="https://www.youtube.com/playlist?list=..."
+                    autocomplete="off"
+                >
+                <button id="download-btn" class="btn btn-primary">Download Playlist</button>
+            </div>
+
+            <div id="progress-section" class="progress-section hidden">
+                <div class="progress-header">
+                    <span id="progress-status">Starting download...</span>
+                    <span id="progress-percentage">0%</span>
+                </div>
+                <div class="progress-bar-container">
+                    <div id="progress-bar" class="progress-bar"></div>
+                </div>
+                <div id="current-file" class="current-file"></div>
+                <div id="file-count" class="file-count"></div>
+                <button id="cancel-btn" class="btn btn-cancel">Cancel Download</button>
+            </div>
+
+            <div id="debug-section" class="debug-section hidden">
+                <button id="debug-toggle" class="debug-toggle">Show Debug Logs</button>
+                <div id="debug-content" class="debug-content hidden">
+                    <pre id="debug-output" class="debug-output"></pre>
+                </div>
+            </div>
+
+            <div id="download-section" class="download-section hidden">
+                <button id="zip-btn" class="btn btn-success">Download ZIP File</button>
+            </div>
+
+            <div id="error-section" class="error-section hidden">
+                <div class="error-message" id="error-message"></div>
+                <button id="retry-btn" class="btn btn-secondary">Try Again</button>
+            </div>
+        </main>
+
+        <footer>
+            <p>Downloaded files are automatically deleted after 1 hour</p>
+        </footer>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

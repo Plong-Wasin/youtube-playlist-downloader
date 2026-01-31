@@ -1,0 +1,16 @@
+{
+  "name": "mom-ytdlp-backend",
+  "version": "1.0.0",
+  "description": "Backend API for YouTube playlist downloader",
+  "type": "module",
+  "scripts": {
+    "start": "bun run index.ts",
+    "dev": "bun run --watch index.ts"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.10"
+  },
+  "devDependencies": {
+    "@types/adm-zip": "^0.5.5"
+  }
+}
