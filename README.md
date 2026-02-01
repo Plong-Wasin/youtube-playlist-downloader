@@ -9,6 +9,7 @@ A simple web application for downloading YouTube playlists as MP3 files, automat
 - 🔄 Real-time download progress tracking
 - 📁 Files named with playlist index (e.g., `001 - Song Title.mp3`)
 - 🧹 Automatic cleanup of temporary files after 1 hour
+- 💾 Persistent session state across container restarts
 - 🐳 Easy deployment with Docker Compose
 - 🐛 Optional debug output streaming for troubleshooting
 
@@ -28,6 +29,34 @@ A simple web application for downloading YouTube playlists as MP3 files, automat
 ```
 
 The application now serves both the frontend UI and backend API from a single container/port, eliminating the need for CORS configuration and simplifying deployment.
+
+## Data Persistence
+
+The application implements data persistence to maintain session state and downloaded files across container restarts.
+
+### How It Works
+
+- **Session State**: Session metadata is stored as JSON files alongside downloaded files in the `/tmp/downloads` directory
+- **Downloaded Files**: All downloaded MP3 files and ZIP archives are stored in the `/tmp/downloads` directory
+- **Automatic Restoration**: On server startup, the application scans for existing session JSON files and restores session state
+- **Filesystem-based Cleanup**: Old files are cleaned up based on file age, not just in-memory session state
+
+### Session Restoration Behavior
+
+When the container restarts:
+1. The application scans `/tmp/downloads` for `*.json` session files
+2. Each valid session is restored with its previous state (status, progress, files downloaded, etc.)
+3. Active downloads will appear as "downloading" but won't actually be running (the process reference is lost)
+4. Completed sessions retain their ZIP file path and can still be downloaded
+5. Error sessions preserve their error messages
+
+### Cleanup Mechanism
+
+The cleanup mechanism now works directly on the filesystem:
+- Scans the `/tmp/downloads` directory every 5 minutes
+- Deletes files and directories older than `CLEANUP_TIMEOUT` (default: 1 hour)
+- Handles orphaned files from previous container runs
+- Cleans up session directories, ZIP files, and JSON files together
 
 ## Quick Start
 
@@ -261,6 +290,24 @@ When `DEBUG_MODE=true`, the application provides additional debugging capabiliti
 2. Increase `MAX_STORAGE_MB` in docker-compose.yml
 3. Manually clean: `docker-compose exec backend rm -rf /tmp/downloads/*`
 
+### Session not restored after restart
+
+**Problem:** Session state is lost after container restart
+
+**Solution:**
+1. Check backend logs for session restoration messages
+2. Verify `/tmp/downloads` directory exists inside the container
+3. Ensure the directory is not excluded by Docker or file permissions
+
+### Orphaned files not cleaned up
+
+**Problem:** Old files accumulate in the `/tmp/downloads` directory
+
+**Solution:**
+1. Verify cleanup interval is running (check backend logs)
+2. Check `CLEANUP_TIMEOUT` value (default: 1 hour)
+3. Manually clean: `docker-compose exec backend rm -rf /tmp/downloads/*`
+
 ### Large playlists timeout
 
 **Problem:** Large playlists fail to complete
@@ -322,7 +369,8 @@ docker-compose down --rmi all
 
 - This application is designed for public playlists only
 - No authentication is implemented
-- Files are stored temporarily and automatically cleaned up
+- Files are stored in the `/tmp/downloads` directory and persist until cleaned up
+- Automatic cleanup removes files older than `CLEANUP_TIMEOUT` (default: 1 hour)
 - Consider running behind a reverse proxy with SSL for production use
 
 ## Limitations
@@ -332,6 +380,8 @@ docker-compose down --rmi all
 - Single session at a time (no concurrent downloads)
 - Maximum playlist size: 100 videos (configurable)
 - Files are deleted after 1 hour (configurable)
+- Active downloads are not resumed after container restart (process reference is lost)
+- Session state is persisted but debug logs are not (transient only)
 
 ## License
 

@@ -1,7 +1,15 @@
 import { serve } from "bun";
 import AdmZip from "adm-zip";
 import { spawn } from "child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { join } from "path";
 
 // Configuration
@@ -15,7 +23,13 @@ const MAX_DEBUG_LOG_LINES = 1000;
 
 // Session state management
 interface SessionState {
-  status: "pending" | "downloading" | "processing" | "complete" | "error" | "cancelled";
+  status:
+    | "pending"
+    | "downloading"
+    | "processing"
+    | "complete"
+    | "error"
+    | "cancelled";
   progress: number;
   currentFile: string;
   totalFiles: number;
@@ -86,7 +100,7 @@ function cleanupOldSessions(): void {
 
 function cleanupSession(sessionId: string): void {
   const session = sessions.get(sessionId);
-  
+
   // Delete ZIP file if it exists
   if (session?.zipPath && existsSync(session.zipPath)) {
     try {
@@ -95,15 +109,154 @@ function cleanupSession(sessionId: string): void {
       console.error(`Failed to delete ZIP file ${session.zipPath}:`, error);
     }
   }
-  
+
   // Delete session directory
   const sessionDir = join(DOWNLOADS_DIR, sessionId);
   if (existsSync(sessionDir)) {
     rmSync(sessionDir, { recursive: true, force: true });
   }
-  
+
+  // Delete session JSON file if it exists
+  const sessionJsonPath = join(DOWNLOADS_DIR, `${sessionId}.json`);
+  if (existsSync(sessionJsonPath)) {
+    try {
+      rmSync(sessionJsonPath, { force: true });
+    } catch (error) {
+      console.error(
+        `Failed to delete session JSON file ${sessionJsonPath}:`,
+        error,
+      );
+    }
+  }
+
   // Remove session from memory
   sessions.delete(sessionId);
+}
+
+// Session persistence functions
+interface SessionStateJson {
+  sessionId: string;
+  status:
+    | "pending"
+    | "downloading"
+    | "processing"
+    | "complete"
+    | "error"
+    | "cancelled";
+  progress: number;
+  currentFile: string;
+  totalFiles: number;
+  downloadedFiles: number;
+  error?: string;
+  createdAt: number;
+  zipPath?: string;
+}
+
+function saveSession(sessionId: string): void {
+  const session = sessions.get(sessionId);
+  if (!session) return;
+
+  const sessionJson: SessionStateJson = {
+    sessionId,
+    status: session.status,
+    progress: session.progress,
+    currentFile: session.currentFile,
+    totalFiles: session.totalFiles,
+    downloadedFiles: session.downloadedFiles,
+    error: session.error,
+    createdAt: session.createdAt,
+    zipPath: session.zipPath,
+  };
+
+  const sessionJsonPath = join(DOWNLOADS_DIR, `${sessionId}.json`);
+  try {
+    writeFileSync(sessionJsonPath, JSON.stringify(sessionJson, null, 2));
+  } catch (error) {
+    console.error(`Failed to save session JSON for ${sessionId}:`, error);
+  }
+}
+
+function loadSession(sessionId: string): SessionState | null {
+  const sessionJsonPath = join(DOWNLOADS_DIR, `${sessionId}.json`);
+  if (!existsSync(sessionJsonPath)) return null;
+
+  try {
+    const data = readFileSync(sessionJsonPath, "utf-8");
+    const sessionJson: SessionStateJson = JSON.parse(data);
+
+    return {
+      status: sessionJson.status,
+      progress: sessionJson.progress,
+      currentFile: sessionJson.currentFile,
+      totalFiles: sessionJson.totalFiles,
+      downloadedFiles: sessionJson.downloadedFiles,
+      error: sessionJson.error,
+      createdAt: sessionJson.createdAt,
+      zipPath: sessionJson.zipPath,
+      debugLogs: [],
+      debugClients: new Set(),
+      ytdlpProcess: undefined,
+    };
+  } catch (error) {
+    console.error(`Failed to load session JSON for ${sessionId}:`, error);
+    return null;
+  }
+}
+
+function restoreSessions(): void {
+  if (!existsSync(DOWNLOADS_DIR)) {
+    mkdirSync(DOWNLOADS_DIR, { recursive: true });
+    return;
+  }
+
+  try {
+    const files = readdirSync(DOWNLOADS_DIR);
+    const jsonFiles = files.filter((f) => f.endsWith(".json"));
+
+    for (const jsonFile of jsonFiles) {
+      const sessionId = jsonFile.replace(".json", "");
+      const session = loadSession(sessionId);
+      if (session) {
+        sessions.set(sessionId, session);
+        console.log(
+          `Restored session: ${sessionId} (status: ${session.status})`,
+        );
+      }
+    }
+  } catch (error) {
+    console.error("Failed to restore sessions:", error);
+  }
+}
+
+function cleanupOldFiles(): void {
+  if (!existsSync(DOWNLOADS_DIR)) return;
+
+  const now = Date.now();
+  try {
+    const files = readdirSync(DOWNLOADS_DIR);
+
+    for (const file of files) {
+      const filePath = join(DOWNLOADS_DIR, file);
+      try {
+        const stats = statSync(filePath);
+        const age = now - stats.mtimeMs;
+
+        if (age > CLEANUP_TIMEOUT) {
+          if (stats.isDirectory()) {
+            rmSync(filePath, { recursive: true, force: true });
+            console.log(`Cleaned up old directory: ${file}`);
+          } else if (stats.isFile()) {
+            rmSync(filePath, { force: true });
+            console.log(`Cleaned up old file: ${file}`);
+          }
+        }
+      } catch (error) {
+        console.error(`Failed to process ${file}:`, error);
+      }
+    }
+  } catch (error) {
+    console.error("Failed to cleanup old files:", error);
+  }
 }
 
 // yt-dlp download handler
@@ -112,6 +265,7 @@ async function downloadPlaylist(sessionId: string, url: string): Promise<void> {
   if (!session) return;
 
   session.status = "downloading";
+  saveSession(sessionId);
 
   const sessionDir = join(DOWNLOADS_DIR, sessionId);
   mkdirSync(sessionDir, { recursive: true });
@@ -155,7 +309,9 @@ async function downloadPlaylist(sessionId: string, url: string): Promise<void> {
     }
 
     // Try to extract current file name (matches .webm, .mp3, or any extension)
-    const fileMatch = output.match(/\[download\]\s+Destination:\s+(.+\.(webm|mp3|m4a|opus))/);
+    const fileMatch = output.match(
+      /\[download\]\s+Destination:\s+(.+\.(webm|mp3|m4a|opus))/,
+    );
     if (fileMatch) {
       session.currentFile = fileMatch[1].split("/").pop() || fileMatch[1];
       downloadedFiles++;
@@ -220,6 +376,7 @@ async function downloadPlaylist(sessionId: string, url: string): Promise<void> {
     if (code === 0) {
       session.status = "processing";
       session.progress = 100;
+      saveSession(sessionId);
 
       // Create ZIP file
       try {
@@ -227,6 +384,7 @@ async function downloadPlaylist(sessionId: string, url: string): Promise<void> {
         if (files.length === 0) {
           session.status = "error";
           session.error = "No MP3 files were downloaded";
+          saveSession(sessionId);
           return;
         }
 
@@ -241,16 +399,19 @@ async function downloadPlaylist(sessionId: string, url: string): Promise<void> {
 
         session.zipPath = zipPath;
         session.status = "complete";
+        saveSession(sessionId);
 
         // Schedule cleanup
         setTimeout(() => cleanupSession(sessionId), CLEANUP_TIMEOUT);
       } catch (error) {
         session.status = "error";
         session.error = `Failed to create ZIP: ${error}`;
+        saveSession(sessionId);
       }
     } else {
       session.status = "error";
       session.error = `yt-dlp exited with code ${code}`;
+      saveSession(sessionId);
     }
   });
 }
@@ -268,6 +429,7 @@ function cancelDownload(sessionId: string): boolean {
   // Mark session as cancelled
   session.status = "cancelled";
   session.error = "Download was cancelled by user";
+  saveSession(sessionId);
 
   // Clean up the session
   cleanupSession(sessionId);
@@ -276,7 +438,10 @@ function cancelDownload(sessionId: string): boolean {
 }
 
 // Start cleanup interval
-setInterval(cleanupOldSessions, 300000); // Check every 5 minutes
+setInterval(cleanupOldFiles, 300000); // Check every 5 minutes
+
+// Restore sessions from previous runs
+restoreSessions();
 
 // Start the server
 const server = serve({
@@ -284,7 +449,6 @@ const server = serve({
   hostname: "0.0.0.0",
   async fetch(req) {
     const url = new URL(req.url);
-    console.log(url);
     const method = req.method;
 
     // Serve static files
@@ -366,6 +530,7 @@ const server = serve({
           debugLogs: [],
           debugClients: new Set(),
         });
+        saveSession(sessionId);
 
         // Start download in background
         downloadPlaylist(sessionId, playlistUrl).catch((error) => {
@@ -374,6 +539,7 @@ const server = serve({
           if (session) {
             session.status = "error";
             session.error = String(error);
+            saveSession(sessionId);
           }
         });
 
